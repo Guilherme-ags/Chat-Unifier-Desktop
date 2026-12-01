@@ -49,6 +49,9 @@ if (window.location.href.includes('tiktok.com')) {
     }, 5000);
 }
 
+// O texto do chat vira HTML no overlay: escapar para nenhum espectador injetar tags
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 const kickAvatarCache = new Map();
 const processedIds = new Set();
 
@@ -71,12 +74,12 @@ function parseMessageContent(msgEl) {
   });
   let cur = walker.nextNode();
   while (cur) {
-    if (cur.nodeType === 3) content += cur.textContent;
+    if (cur.nodeType === 3) content += escapeHtml(cur.textContent);
     else if (cur.nodeType === 1 && cur.tagName === 'IMG') {
       const src = cur.getAttribute('src') || cur.src || '';
       if (src) {
-        const alt = cur.getAttribute('alt') || '';
-        content += `<img src="${src}" alt="${alt}" title="${alt}" class="chat-emote">`;
+        const alt = escapeHtml(cur.getAttribute('alt') || '');
+        content += `<img src="${escapeHtml(src)}" alt="${alt}" title="${alt}" class="chat-emote">`;
       }
     }
     cur = walker.nextNode();
@@ -88,11 +91,12 @@ function processKickEntry(kickEntry) {
   if (!kickEntry || kickEntry.dataset?.unifierProcessed) return;
   const authorEl = kickEntry.querySelector('.chat-entry-username, [data-chat-entry-user]');
   let author = authorEl?.innerText?.trim() || authorEl?.textContent?.trim();
-  // Layout atual do chat popout da Kick: autor em <button data-prevent-expand>, texto no <span> logo após o ":"
+  // Layout atual do chat popout da Kick: autor em <button data-prevent-expand>, texto no <span> logo após o ":".
+  // Desde nov/2026 o ":" fica dentro do bloco do autor e o texto está em span.font-normal (reserva da conexão direta, kick.js)
   let newLayoutMsgEl = null;
   if (!author) {
     const newAuthorEl = kickEntry.querySelector('button[data-prevent-expand]');
-    newLayoutMsgEl = kickEntry.querySelector('span[aria-hidden="true"].font-bold + span');
+    newLayoutMsgEl = kickEntry.querySelector('span[aria-hidden="true"].font-bold + span') || kickEntry.querySelector('span.font-normal');
     author = newAuthorEl?.textContent?.trim();
     if (!author || !newLayoutMsgEl) return;
   }
@@ -123,12 +127,12 @@ function processKickEntry(kickEntry) {
   });
   let cur = walker.nextNode();
   while (cur) {
-    if (cur.nodeType === 3) message += cur.textContent;
+    if (cur.nodeType === 3) message += escapeHtml(cur.textContent);
     else if (cur.nodeType === 1 && cur.tagName === 'IMG') {
       const src = cur.getAttribute('src') || '';
       if (src) {
-        const alt = cur.getAttribute('alt') || cur.getAttribute('data-emote-name') || '';
-        message += `<img src="${src}" alt="${alt}" title="${alt}" class="chat-emote">`;
+        const alt = escapeHtml(cur.getAttribute('alt') || cur.getAttribute('data-emote-name') || '');
+        message += `<img src="${escapeHtml(src)}" alt="${alt}" title="${alt}" class="chat-emote">`;
       }
     }
     cur = walker.nextNode();

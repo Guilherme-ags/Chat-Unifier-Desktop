@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, clipboard, Tray, Menu, Notification, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, clipboard, Tray, Menu, Notification, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs-extra');
 const http = require('http');
@@ -6,6 +6,12 @@ const https = require('https');
 const express = require('express');
 const { Server } = require('socket.io');
 const { spawn } = require('child_process');
+const { startKickChat } = require('./kick');
+
+// Repositório consultado pela verificação manual de atualização (fork do BodaoDev)
+const UPDATE_REPO = 'Guilherme-ags/Chat-Unifier-Desktop';
+
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 
 // Força o Chromium a não congelar as janelas que estão fora da tela
@@ -492,7 +498,7 @@ function createTray() {
 async function checkNewVersion(manual = false) {
   const options = {
     hostname: 'api.github.com',
-    path: '/repos/endrigocostaluiz/Chat-Unifier-Desktop/releases/latest',
+    path: `/repos/${UPDATE_REPO}/releases/latest`,
     headers: {
       'User-Agent': 'Chat-Unifier-App'
     }
@@ -846,8 +852,22 @@ function createMainWindow() {
 }
 
 // Lógica de Scraping
-function startScraper(platform) {
+function startScraper(platform, usarPagina = false) {
   if (scrapers[platform.id]) return;
+
+  // Kick: conexão direta de tempo real (kick.js). Se falhar seguidas vezes, volta para a leitura da página popout.
+  if (platform.type === 'kick' && !usarPagina) {
+    scrapers[platform.id] = startKickChat(platform.url, {
+      onMessage: (msg) => handleChatMessage(msg, platform.id),
+      onFail: () => {
+        console.log('[Kick] conexão direta falhou; usando a página popout');
+        scrapers[platform.id]?.destroy();
+        delete scrapers[platform.id];
+        startScraper(platform, true);
+      },
+    });
+    return;
+  }
 
   const win = new BrowserWindow({
     show: true, // Deve ser true para enganar o YouTube (Page Visibility API)
@@ -1318,7 +1338,10 @@ function fetchTwitchAvatar(author) {
 
 // Listener Global para Mensagens (captura de qualquer janela, inclusive viewer scrapers)
 ipcMain.on('new-message', (event, msg) => {
+  handleChatMessage(msg, chatScraperRegistry.get(event.sender.id));
+});
 
+function handleChatMessage(msg, platformId) {
   if (msg.rawId) {
     if (globalProcessedIds.has(msg.rawId)) return;
     globalProcessedIds.add(msg.rawId);
@@ -1326,12 +1349,12 @@ ipcMain.on('new-message', (event, msg) => {
     setTimeout(() => globalProcessedIds.delete(msg.rawId), timeout);
   }
   
-  const senderId = event.sender.id;
-  const platformId = chatScraperRegistry.get(senderId);
   const platform = config.platforms.find(p => p.id === platformId) || config.platforms.find(p => p.type === msg.platform) || { color: '#666', name: '' };
   
   const finalMsg = {
     ...msg,
+    author: escapeHtml(msg.author), // o overlay monta o nome e o avatar com innerHTML
+    avatar: msg.avatar ? escapeHtml(msg.avatar) : msg.avatar,
     color: platform.color || msg.color || '#fff',
     channelName: platform.name || '',
     timestamp: Date.now()
@@ -1356,7 +1379,7 @@ ipcMain.on('new-message', (event, msg) => {
   } else {
     dispatchMessage();
   }
-});
+}
 
 // Detecção de login do TikTok
 ipcMain.on('tiktok-login-required', (event) => {
@@ -1379,7 +1402,7 @@ ipcMain.on('tiktok-login-required', (event) => {
 
 ipcMain.on('show-scraper-window', (e, id) => {
   const win = scrapers[id];
-  if (win && !win.isDestroyed()) {
+  if (win && !win.isDestroyed() && win.getPosition) { // a Kick direta não tem janela
     const pos = win.getPosition();
     if (pos[0] > -5000) {
       // Janela está visível na tela, esconde de volta para fora da tela
@@ -1436,14 +1459,13 @@ if (!gotTheLock) {
       }
     });
 
-    server.listen(config.port, () => {
-      console.log(`Servidor rodando em http://localhost:${config.port}`);
+    // Só nesta máquina: sem expor o chat e a configuração para a rede local
+    server.listen(config.port, '127.0.0.1', () => {
+      console.log(`Servidor rodando em http://127.0.0.1:${config.port}`);
     });
     createMainWindow();
     createTray();
-    
-    // Verifica atualizações ao iniciar (aguarda 5s para não sobrecarregar o boot)
-    setTimeout(() => checkNewVersion(false), 5000);
+    // Sem verificação automática de atualização: no fork, atualizar é uma decisão manual
   });
 
   app.on('window-all-closed', () => { 
